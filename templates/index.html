@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="grid">
+  <section class="card">
+    <div class="card-header">
+      <h3>BTC Tail stats</h3>
+      <span class="text-muted">Simple placeholder dashboard for /</span>
+    </div>
+
+    {% if current_market %}
+      <p class="text-muted">
+        Current 15m market:
+        <strong>{{ current_market.question or current_market.slug }}</strong>
+      </p>
+    {% else %}
+      <p class="text-muted">No tail hits loaded yet.</p>
+    {% endif %}
+
+    {% if hits_by_threshold %}
+      <h4>Hits by threshold</h4>
+      <table>
+        <thead>
+          <tr>
+            <th>Threshold</th>
+            <th>Hits</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for th, cnt in hits_by_threshold %}
+          <tr>
+            <td>{{ th }}</td>
+            <td>{{ cnt }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <h3>Recent tail hits</h3>
+    </div>
+    {% if recent_hits %}
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Thresh</th>
+            <th>Outcome</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for h in recent_hits %}
+          <tr>
+            <td>{{ h.ts_iso }}</td>
+            <td>{{ h.thresh }}</td>
+            <td>{{ h.outcome }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="text-muted">No recent hits.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

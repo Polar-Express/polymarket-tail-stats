@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <section class="grid">
+    <div class="card">
+      <div class="card-header">
+        <h3>Tracked wallets</h3>
+        <span class="badge">Max 5 wallets</span>
+      </div>
+
+      {% if message %}
+        <div class="alert">
+          {{ message }}
+        </div>
+      {% endif %}
+
+      <h2>Add wallet</h2>
+      <form method="post" action="{{ url_for('wallets_view') }}">
+        <input type="hidden" name="action" value="add">
+        <div class="form-row">
+          <label>
+            Label<br>
+            <input type="text" name="label" placeholder="Whale 1" required>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>
+            Address<br>
+            <input type="text" name="address" placeholder="0x..." size="50" required>
+          </label>
+        </div>
+        <div class="form-row">
+          <button type="submit">Add wallet</button>
+        </div>
+      </form>
+
+      <h2 style="margin-top:14px;">Current list</h2>
+      {% if wallets %}
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          {% for w in wallets %}
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 8px; border-radius:10px; background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.03);">
+              <div>
+                <div>{{ w.label }}</div>
+                <div class="text-muted" style="font-size:0.75rem;">{{ w.address }}</div>
+              </div>
+              <form method="post" action="{{ url_for('wallets_view') }}" style="margin:0;">
+                <input type="hidden" name="action" value="remove">
+                <input type="hidden" name="address" value="{{ w.address }}">
+                <button type="submit">Remove</button>
+              </form>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p class="text-muted">No wallets being tracked yet. Add one above.</p>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h3>Recent trades per wallet</h3>
+        <span class="badge">Last 5 trades each</span>
+      </div>
+      <p class="text-muted">
+        This is a static snapshot. For auto-refresh and new-trade highlighting, use the
+        <a href="{{ url_for('wallets_live') }}">Wallets live</a> view.
+      </p>
+
+      {% if wallet_trades %}
+        {% for entry in wallet_trades %}
+          <h2 style="margin-top:14px;">{{ entry.label }} — <span class="text-muted">{{ entry.address }}</span></h2>
+          {% if entry.trades %}
+            <table>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Age</th>
+                <th>Market</th>
+                <th>Outcome</th>
+                <th>Side</th>
+                <th>Size</th>
+                <th>Price</th>
+                <th>USDC</th>
+                <th>Tx</th>
+              </tr>
+              {% for t in entry.trades %}
+              <tr>
+                <td>{{ t.timestamp_iso or t.timestamp_raw }}</td>
+                <td>
+                  {% if t.age_human %}
+                    <span class="age-stale">{{ t.age_human }}</span>
+                  {% else %}
+                    <span class="text-muted">–</span>
+                  {% endif %}
+                </td>
+                <td>{{ t.market_title or t.market_slug }}</td>
+                <td>{{ t.outcome }}</td>
+                <td>{{ t.side }}</td>
+                <td>{{ "%.4f" % t.size }}</td>
+                <td>{{ "%.4f" % t.price }}</td>
+                <td>{{ "%.4f" % t.notional }}</td>
+                <td>
+                  {% if t.tx_hash %}
+                    <a href="https://polygonscan.com/tx/{{ t.tx_hash }}" target="_blank">view</a>
+                  {% else %}
+                    <span class="text-muted">–</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </table>
+          {% else %}
+            <p class="text-muted">No trades found yet for this wallet.</p>
+          {% endif %}
+        {% endfor %}
+      {% else %}
+        <p class="text-muted">No wallets or trades to display yet.</p>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}

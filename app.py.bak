@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+import json
+from pathlib import Path
+from datetime import datetime, timezone, date
+from types import SimpleNamespace
+
+from flask import (
+    Flask,
+    render_template,
+    request,
+    redirect,
+    url_for,
+)
+
+# --------------------------------------------------------------------
+# Paths / files
+# --------------------------------------------------------------------
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+
+TAIL_HITS_FILE = DATA_DIR / "tail_hits.jsonl"
+
+BOT_CONFIG_FILE = DATA_DIR / "bot_config.json"
+BOT_STATE_FILE = DATA_DIR / "bot_state.json"
+BOT_TRADES_FILE = DATA_DIR / "bot_trades.jsonl"
+
+WALLETS_FILE = DATA_DIR / "wallets.json"
+WALLET_SUMMARY_FILE = DATA_DIR / "wallet_summaries.json"
+WALLET_LIVE_FILE = DATA_DIR / "wallet_live.json"
+
+app = Flask(__name__)
+
+
+# --------------------------------------------------------------------
+# Helpers
+# --------------------------------------------------------------------
+
+
+def _safe_float(x, default=0.0):
+    try:
+        return float(x)
+    except Exception:
+        return default
+
+
+def _parse_iso(ts: str | None):
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts)
+    except Exception:
+        return None
+
+
+def _load_tail_hits(limit: int | None = None):
+    """Load tail-hit events from JSONL and return newest-first list."""
+    events = []
+    if not TAIL_HITS_FILE.exists():
+        return events
+
+    try:
+        with TAIL_HITS_FILE.open() as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if d.get("event") != "tail_hit":
+                    continue
+                events.append(d)
+    except Exception as e:
+        print(f"[web] error reading tail hits: {e}", flush=True)
+
+    # sort newest first by timestamp if present
+    def _ts_key(d):
+        ts = d.get("ts_iso")
+        try:
+            return datetime.fromisoformat(ts)
+        except Exception:
+            return datetime.min.replace(tzinfo=timezone.utc)
+
+    events.sort(key=_ts_key, reverse=True)
+
+    if limit is not None:
+        events = events[:limit]
+    return events
+
+
+# --------------------------------------------------------------------
+# Tail dashboard
+# --------------------------------------------------------------------
+
+
+@app.route("/")
+def index():
+    """BTC tail stats dashboard."""
+    hits = _load_tail_hits(limit=None)
+
+    # Hits by threshold
+    hits_by_threshold: dict[float, int] = {}
+    for h in hits:
+        th = _safe_float(h.get("thresh"))
+        hits_by_threshold[th] = hits_by_threshold.get(th, 0) + 1
+
+    # sort thresholds ascending
+    thresholds = sorted(hits_by_threshold.items(), key=lambda kv: kv[0])
+
+    # most recent N hits for right-hand table
+    recent_hits = hits[:40]
+
+    # we no longer try to infer current market here; bot has its own dashboard
+    return render_template(
+        "dashboard.html",
+        hits_by_threshold=thresholds,
+        recent_hits=recent_hits,
+    )
+
+
+# --------------------------------------------------------------------
+# Wallet tools
+# --------------------------------------------------------------------
+
+
+def _load_wallet_list():
+    if not WALLETS_FILE.exists():
+        return []
+    try:
+        with WALLETS_FILE.open() as f:
+            data = json.load(f)
+            if isinstance(data, list):
+                return data
+    except Exception:
+        pass
+    return []
+
+
+def _save_wallet_list(wallets):
+    WALLETS_FILE.parent.mkdir(exist_ok=True, parents=True)
+    with WALLETS_FILE.open("w") as f:
+        json.dump(wallets, f, indent=2)
+
+
+@app.route("/wallets", methods=["GET", "POST"])
+def wallets_view():
+    message = None
+    wallets = _load_wallet_list()
+
+    if request.method == "POST":
+        action = request.form.get("action")
+        label = (request.form.get("label") or "").strip()
+        address = (request.form.get("address") or "").strip()
+
+        if action == "add":
+            if len(wallets) >= 5:
+                message = "Max 5 wallets."
+            elif not address.startswith("0x") or len(address) < 16:
+                message = "Address looks invalid."
+            else:
+                # dedupe on address
+                wallets = [
+                    w for w in wallets if w.get("address", "").lower() != address.lower()
+                ]
+                wallets.append({"label": label or address[:8], "address": address})
+                _save_wallet_list(wallets)
+                message = "Wallet added."
+        elif action == "remove":
+            wallets = [
+                w for w in wallets if w.get("address") != address
+            ]
+            _save_wallet_list(wallets)
+            message = "Wallet removed."
+
+    wallet_trades = []
+    if WALLET_SUMMARY_FILE.exists():
+        try:
+            with WALLET_SUMMARY_FILE.open() as f:
+                wallet_trades = json.load(f)
+        except Exception as e:
+            print(f"[web] error reading wallet_summaries.json: {e}", flush=True)
+
+    return render_template(
+        "wallets.html",
+        wallets=wallets,
+        wallet_trades=wallet_trades,
+        message=message,
+    )
+
+
+@app.route("/wallets/live")
+def wallets_live():
+    """Live wallet flows view."""
+    streams = []
+    if WALLET_LIVE_FILE.exists():
+        try:
+            with WALLET_LIVE_FILE.open() as f:
+                streams = json.load(f)
+        except Exception as e:
+            print(f"[web] error reading wallet live data: {e}", flush=True)
+
+    return render_template("wallets_live.html", wallet_trades=streams)
+
+
+# --------------------------------------------------------------------
+# ATR bot dashboard
+# --------------------------------------------------------------------
+
+
+@app.route("/bot", methods=["GET", "POST"])
+def bot_dashboard():
+    """ATR bot dashboard: config + state + paper trades + win/loss stats."""
+
+    # ---------- load config ----------
+    default_cfg = {
+        "enabled": False,
+        "mode": "paper",
+        "side": "Up",
+        "atr_band": 0.65,
+        "max_entry_price": 0.85,
+        "risk_per_trade_usd": 10.0,
+        "atr_lookback": 14,
+        "starting_balance": 1000.0,   # used only for display of paper balance
+    }
+
+    if BOT_CONFIG_FILE.exists():
+        try:
+            with BOT_CONFIG_FILE.open() as f:
+                cfg_data = json.load(f)
+        except Exception:
+            cfg_data = dict(default_cfg)
+    else:
+        cfg_data = dict(default_cfg)
+
+    # merge defaults
+    for k, v in default_cfg.items():
+        cfg_data.setdefault(k, v)
+
+    message = None
+
+    # ---------- handle POST (save config) ----------
+    if request.method == "POST":
+        form = request.form
+        new_cfg = dict(cfg_data)
+
+        new_cfg["enabled"] = "enabled" in form
+        new_cfg["mode"] = "paper"  # safety: force paper mode for now
+        new_cfg["side"] = form.get("side", new_cfg.get("side", "Up")) or "Up"
+
+        def _parse_float(name, fallback):
+            val = form.get(name, "")
+            try:
+                return float(val)
+            except ValueError:
+                return fallback
+
+        def _parse_int(name, fallback):
+            val = form.get(name, "")
+            try:
+                return int(val)
+            except ValueError:
+                return fallback
+
+        new_cfg["atr_band"] = _parse_float(
+            "atr_band", cfg_data.get("atr_band", default_cfg["atr_band"])
+        )
+        new_cfg["max_entry_price"] = _parse_float(
+            "max_entry_price",
+            cfg_data.get("max_entry_price", default_cfg["max_entry_price"]),
+        )
+        new_cfg["risk_per_trade_usd"] = _parse_float(
+            "risk_per_trade_usd",
+            cfg_data.get("risk_per_trade_usd", default_cfg["risk_per_trade_usd"]),
+        )
+        new_cfg["atr_lookback"] = _parse_int(
+            "atr_lookback", cfg_data.get("atr_lookback", default_cfg["atr_lookback"])
+        )
+        new_cfg["starting_balance"] = _parse_float(
+            "starting_balance",
+            cfg_data.get("starting_balance", default_cfg["starting_balance"]),
+        )
+
+        try:
+            BOT_CONFIG_FILE.parent.mkdir(exist_ok=True, parents=True)
+            with BOT_CONFIG_FILE.open("w") as f:
+                json.dump(new_cfg, f, indent=2)
+            cfg_data = new_cfg
+            message = "Configuration saved."
+        except Exception as e:
+            message = f"Error saving config: {e}"
+
+    cfg = SimpleNamespace(**cfg_data)
+
+    # ---------- load bot state ----------
+    default_state = {
+        "last_market_id": None,
+        "last_trade_ts": None,
+        "current_market_id": None,
+        "current_slug": None,
+        "current_question": None,
+        "current_price_to_beat": None,
+        "current_btc_price": None,
+        "current_open_price": None,
+        "current_atr": None,
+        "current_move_atr": None,
+        "current_distance_usd": None,
+        "current_session_end_ts": None,
+        "last_side": None,
+        "last_size_contracts": None,
+        "last_entry_price": None,
+        "last_risk_usd": None,
+    }
+    if BOT_STATE_FILE.exists():
+        try:
+            with BOT_STATE_FILE.open() as f:
+                state_data = json.load(f)
+        except Exception:
+            state_data = dict(default_state)
+    else:
+        state_data = dict(default_state)
+
+    for k, v in default_state.items():
+        state_data.setdefault(k, v)
+
+    state = SimpleNamespace(**state_data)
+
+    # ---------- load trades & compute win/loss ----------
+    trades: list[SimpleNamespace] = []
+
+    if BOT_TRADES_FILE.exists():
+        try:
+            with BOT_TRADES_FILE.open() as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        d = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if d.get("event") != "paper_trade":
+                        continue
+
+                    # derive win / loss from ATR move sign vs side
+                    side = (d.get("side") or "Up").lower()
+                    atr_move = _safe_float(d.get("atr_move", 0.0))
+                    won = None
+                    if atr_move != 0.0:
+                        if side == "up":
+                            won = atr_move > 0.0
+                        elif side == "down":
+                            won = atr_move < 0.0
+
+                    d["won"] = won
+
+                    risk_usd = _safe_float(d.get("risk_usd", 0.0))
+                    if won is True:
+                        pnl_usd = risk_usd
+                    elif won is False:
+                        pnl_usd = -risk_usd
+                    else:
+                        pnl_usd = 0.0
+                    d["pnl_usd"] = pnl_usd
+
+                    trades.append(SimpleNamespace(**d))
+        except Exception as e:
+            print(f"[web] error reading bot_trades: {e}", flush=True)
+
+    # newest first
+    trades.sort(key=lambda t: getattr(t, "ts_iso", ""), reverse=True)
+
+    # ---------- build win / loss summary ----------
+    now = datetime.now(timezone.utc)
+
+    def summarise(label, predicate):
+        wins = losses = 0
+        total_pnl = 0.0
+        for t in trades:
+            if t.won is None:
+                continue
+            dt = _parse_iso(getattr(t, "ts_iso", None))
+            if dt is None or not predicate(dt):
+                continue
+            if t.won:
+                wins += 1
+            else:
+                losses += 1
+            total_pnl += getattr(t, "pnl_usd", 0.0)
+        total = wins + losses
+        win_rate = (wins / total * 100.0) if total > 0 else 0.0
+        return SimpleNamespace(
+            label=label,
+            wins=wins,
+            losses=losses,
+            total=total,
+            win_rate=win_rate,
+            pnl_usd=total_pnl,
+        )
+
+    today = now.date()
+    year, week, _ = now.isocalendar()
+
+    win_summary = [
+        summarise("Today", lambda dt: dt.date() == today),
+        summarise("This week", lambda dt: dt.isocalendar()[:2] == (year, week)),
+        summarise("All loaded", lambda dt: True),
+    ]
+
+    all_stats = win_summary[-1]
+    paper_balance = cfg.starting_balance + all_stats.pnl_usd
+
+    # ---------- current session snapshot ----------
+    session_end_dt = _parse_iso(state_data.get("current_session_end_ts"))
+    if session_end_dt and session_end_dt > now:
+        secs = int((session_end_dt - now).total_seconds())
+        countdown = f"{secs // 60}m {secs % 60:02d}s left"
+    elif session_end_dt:
+        countdown = "ended"
+    else:
+        countdown = "— (placeholder)"
+
+    current_session = SimpleNamespace(
+        market_id=state.current_market_id,
+        slug=state.current_slug,
+        question=state.current_question,
+        price_to_beat=_safe_float(state.current_price_to_beat, None),
+        btc_price=_safe_float(state.current_btc_price, None),
+        distance_atr=_safe_float(state.current_move_atr, None),
+        distance_usd=_safe_float(state.current_distance_usd, None),
+        countdown=countdown,
+    )
+
+    # ---------- current position (current session only) ----------
+    current_position = None
+    if current_session.market_id and trades:
+        latest_for_market = None
+        for t in trades:
+            if getattr(t, "market_id", None) == current_session.market_id:
+                latest_for_market = t
+                break
+
+        if latest_for_market is not None:
+            value_usd = _safe_float(getattr(latest_for_market, "risk_usd", 0.0))
+            if session_end_dt and session_end_dt > now:
+                result_label = "Waiting for market settle"
+            else:
+                if latest_for_market.won is True:
+                    result_label = f"WIN ({value_usd:.2f} USD)"
+                elif latest_for_market.won is False:
+                    result_label = f"LOSS ({-value_usd:.2f} USD)"
+                else:
+                    result_label = "Pending"
+
+            current_position = SimpleNamespace(
+                atr_at_entry=_safe_float(getattr(latest_for_market, "atr", None), None),
+                contracts=_safe_float(
+                    getattr(latest_for_market, "size_contracts", None), None
+                ),
+                avg_entry=_safe_float(
+                    getattr(latest_for_market, "entry_price", None), None
+                ),
+                value_usd=value_usd,
+                result_label=result_label,
+            )
+
+    headline = SimpleNamespace(
+        current_status="TRADING (paper)" if cfg.enabled else "PAUSED",
+        total_trades=all_stats.total,
+        wins=all_stats.wins,
+        losses=all_stats.losses,
+        win_rate=all_stats.win_rate,
+        pnl_usd=all_stats.pnl_usd,
+        paper_balance=paper_balance,
+    )
+
+    return render_template(
+        "bot_dashboard.html",
+        cfg=cfg,
+        state=state,
+        trades=trades,
+        win_summary=win_summary,
+        message=message,
+        current_session=current_session,
+        current_position=current_position,
+        headline=headline,
+    )
+
+
+# --------------------------------------------------------------------
+# Main
+# --------------------------------------------------------------------
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=True)

@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+
+{% block extra_head %}
+  <!-- Auto-refresh every 15 seconds for live watch -->
+  <meta http-equiv="refresh" content="15">
+{% endblock %}
+
+{% block content %}
+  <section class="card">
+    <div class="card-header">
+      <h3>Wallets live</h3>
+      <div class="pill pill-warn">
+        <span class="pill-dot"></span>
+        <span>Auto-refreshing – latest 5 trades per wallet</span>
+      </div>
+    </div>
+    <p class="text-muted">
+      Trades are highlighted as <span class="age-fresh">new</span> when they are only a few seconds old.
+      Use the <a href="{{ url_for('wallets_view') }}">Wallets</a> page to add or remove tracked addresses.
+    </p>
+
+    {% if wallet_trades %}
+      {% for entry in wallet_trades %}
+        <div style="margin-top: 16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <h2 style="margin:0; font-size:1rem;">
+              {{ entry.label }} — <span class="text-muted">{{ entry.address }}</span>
+            </h2>
+            {% if entry.trades and entry.trades[0].age_seconds is not none %}
+              {% set latest_age = entry.trades[0].age_seconds %}
+              <span class="chip">
+                <span class="chip-dot"></span>
+                latest {{ entry.trades[0].age_human }} ago
+              </span>
+            {% endif %}
+          </div>
+
+          {% if entry.trades %}
+            <table>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Age</th>
+                <th>Market</th>
+                <th>Outcome</th>
+                <th>Side</th>
+                <th>Size</th>
+                <th>Price</th>
+                <th>USDC</th>
+                <th>Tx</th>
+              </tr>
+              {% for t in entry.trades %}
+              {% set age = t.age_seconds if t.age_seconds is not none else 999999 %}
+              {% set is_new = age <= 60 %}
+              {% set is_recent = (age > 60 and age <= 300) %}
+              <tr class="{% if is_new %}row-new{% endif %}">
+                <td>{{ t.timestamp_iso or t.timestamp_raw }}</td>
+                <td>
+                  {% if t.age_human %}
+                    {% if is_new %}
+                      <span class="age-fresh">{{ t.age_human }} • NEW</span>
+                    {% elif is_recent %}
+                      <span>{{ t.age_human }}</span>
+                    {% else %}
+                      <span class="age-stale">{{ t.age_human }}</span>
+                    {% endif %}
+                  {% else %}
+                    <span class="text-muted">–</span>
+                  {% endif %}
+                </td>
+                <td>{{ t.market_title or t.market_slug }}</td>
+                <td>{{ t.outcome }}</td>
+                <td>
+                  {% if t.side == 'BUY' %}
+                    <span class="badge badge-green">BUY</span>
+                  {% elif t.side == 'SELL' %}
+                    <span class="badge badge-red">SELL</span>
+                  {% else %}
+                    <span class="badge">{{ t.side }}</span>
+                  {% endif %}
+                </td>
+                <td>{{ "%.4f" % t.size }}</td>
+                <td>{{ "%.4f" % t.price }}</td>
+                <td>{{ "%.4f" % t.notional }}</td>
+                <td>
+                  {% if t.tx_hash %}
+                    <a href="https://polygonscan.com/tx/{{ t.tx_hash }}" target="_blank">view</a>
+                  {% else %}
+                    <span class="text-muted">–</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </table>
+          {% else %}
+            <p class="text-muted">No trades found yet for this wallet.</p>
+          {% endif %}
+        </div>
+      {% endfor %}
+    {% else %}
+      <p class="text-muted">
+        No wallets configured or no trades yet. Add wallets on the
+        <a href="{{ url_for('wallets_view') }}">Wallets</a> page.
+      </p>
+    {% endif %}
+  </section>
+{% endblock %}

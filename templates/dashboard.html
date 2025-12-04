@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <section class="grid">
+    <div class="card">
+      <div class="card-header">
+        <h3>BTC tail stats</h3>
+        <div class="pill">
+          <span class="pill-dot"></span>
+          <span>{{ total }} hit{{ '' if total == 1 else 's' }} logged</span>
+        </div>
+      </div>
+      <p class="text-muted">
+        Tracks BTC 15m markets where UP/DOWN ever traded at 1–3¢ and how often those tails would have paid out.
+      </p>
+
+      <h2>Current BTC 15m market</h2>
+      {% if next_market %}
+        <table>
+          <tr>
+            <th>Market ID</th>
+            <th>Slug</th>
+            <th>Question</th>
+            <th>Outcomes</th>
+          </tr>
+          <tr>
+            <td>{{ next_market.market_id }}</td>
+            <td><span class="badge badge-soft">{{ next_market.slug }}</span></td>
+            <td>{{ next_market.question }}</td>
+            <td>{{ next_market.outcomes }}</td>
+          </tr>
+        </table>
+      {% else %}
+        <div class="alert">
+          No BTC 15m market found from Gamma. API may be down or product paused.
+        </div>
+      {% endif %}
+
+      <h2 style="margin-top:16px;">Hits by threshold</h2>
+      <table>
+        <tr>
+          <th>Threshold (USD)</th>
+          <th>Hits</th>
+        </tr>
+        {% for row in threshold_stats %}
+        <tr>
+          <td>{{ "%.2f" % row.thresh }}</td>
+          <td>{{ row.count }}</td>
+        </tr>
+        {% endfor %}
+        {% if not threshold_stats %}
+        <tr>
+          <td colspan="2" class="text-muted">No hits recorded yet.</td>
+        </tr>
+        {% endif %}
+      </table>
+
+      <h2 style="margin-top:16px;">Edge stats (side × threshold)</h2>
+      <table>
+        <tr>
+          <th>Side</th>
+          <th>Threshold</th>
+          <th>Hits</th>
+          <th>Wins</th>
+          <th>Win rate</th>
+        </tr>
+        {% for row in edge_stats %}
+        <tr>
+          <td>{{ row.side }}</td>
+          <td>{{ "%.2f" % row.thresh }}</td>
+          <td>{{ row.hits }}</td>
+          <td>{{ row.wins }}</td>
+          <td>
+            {% if row.win_rate is not none %}
+              {{ "%.1f" % row.win_rate }}%
+            {% else %}
+              <span class="text-muted">N/A</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        {% if not edge_stats %}
+        <tr>
+          <td colspan="5" class="text-muted">No closed markets with tails yet.</td>
+        </tr>
+        {% endif %}
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h3>Recent tail hits</h3>
+        <span class="badge">Last {{ hits|length }} hit{{ '' if hits|length == 1 else 's' }}</span>
+      </div>
+      <p class="text-muted">
+        Each row is a market where someone could have bought a “lottery ticket” at 1–3¢.
+      </p>
+      <table>
+        <tr>
+          <th>Time (UTC)</th>
+          <th>Slug</th>
+          <th>Outcome</th>
+          <th>Thresh</th>
+          <th>Hit price</th>
+          <th>Winner</th>
+          <th>Won?</th>
+        </tr>
+        {% for h in hits %}
+        <tr>
+          <td>{{ h.ts_iso }}</td>
+          <td>{{ h.slug }}</td>
+          <td>{{ h.outcome }}</td>
+          <td>{{ "%.2f" % h.thresh }}</td>
+          <td>{{ "%.4f" % h.hit_price }}</td>
+          <td>
+            {% if h.winner %}
+              {{ h.winner }}
+            {% else %}
+              <span class="text-muted">pending</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if h.winner %}
+              {% if h.won %}
+                <span class="badge badge-green">YES</span>
+              {% else %}
+                <span class="badge badge-red">NO</span>
+              {% endif %}
+            {% else %}
+              <span class="badge badge-yellow">pending</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        {% if not hits %}
+        <tr>
+          <td colspan="7" class="text-muted">No tail hits logged yet.</td>
+        </tr>
+        {% endif %}
+      </table>
+    </div>
+  </section>
+{% endblock %}

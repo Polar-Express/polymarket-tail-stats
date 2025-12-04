@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Upload file</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background:#020617; color:#e5e7eb; }
+    .wrap { max-width:600px; margin:1.5rem auto; }
+    .btn { display:inline-block; padding:0.35rem 0.7rem; border-radius:0.375rem;
+           border:1px solid #374151; background:#020617; color:#e5e7eb;
+           text-decoration:none; font-size:0.9rem; }
+    .btn:hover { background:#111827; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Upload file</h1>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <ul>
+        {% for category, message in messages %}
+          <li>{{ message }}</li>
+        {% endfor %}
+        </ul>
+      {% endif %}
+    {% endwith %}
+
+    <form action="{{ url_for('file_upload') }}" method="post" enctype="multipart/form-data">
+      <p><input type="file" name="file" required></p>
+      <p><button type="submit" class="btn">Upload</button></p>
+    </form>
+
+    <p><a class="btn" href="{{ url_for('file_vault') }}">← Back to file list</a></p>
+  </div>
+</body>
+</html>

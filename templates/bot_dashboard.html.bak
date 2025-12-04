@@ -1,0 +1,264 @@
+{% extends "base.html" %}
+
+{% block extra_head %}
+  <!-- Auto refresh every 15 seconds so the bot view feels live -->
+  <meta http-equiv="refresh" content="15">
+{% endblock %}
+
+{% block content %}
+<div class="grid">
+
+  <!-- LEFT: config + state -->
+  <section class="card">
+    <div class="card-header">
+      <h3>Poly Market Bot Config.</h3>
+    </div>
+
+    {% if message %}
+      <div class="alert">
+        {{ message }}
+      </div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('bot_dashboard') }}">
+      <label class="checkbox-row">
+        <input type="checkbox" name="enabled" {% if cfg.enabled %}checked{% endif %}>
+        <span>Enable bot (paper mode only)</span>
+      </label>
+
+      <div class="form-row">
+        <label>Side:</label>
+        <label style="margin-left:8px;">
+          <input type="radio" name="side" value="Up" {% if cfg.side == 'Up' %}checked{% endif %}> Up
+        </label>
+        <label style="margin-left:8px;">
+          <input type="radio" name="side" value="Down" {% if cfg.side == 'Down' %}checked{% endif %}> Down
+        </label>
+        <span class="text-muted" style="margin-left:8px; font-size:0.75rem;">
+          (bot currently trades whichever ATR band hits first)
+        </span>
+      </div>
+
+      <div class="form-row">
+        <label>
+          ATR Band Multiple:
+          <input type="number" step="0.01" name="atr_band" value="{{ '%.2f' % cfg.atr_band }}">
+        </label>
+      </div>
+
+      <div class="form-row">
+        <label>
+          Max Entry Price (USD):
+          <input type="number" step="0.01" name="max_entry_price" value="{{ '%.2f' % cfg.max_entry_price }}">
+        </label>
+      </div>
+
+      <div class="form-row">
+        <label>
+          Starting balance (USD):
+          <input type="number" step="0.01" name="starting_balance" value="{{ '%.2f' % cfg.starting_balance }}">
+        </label>
+      </div>
+
+      <div class="form-row">
+        <label>
+          Risk per trade (% of balance):
+          <input type="number" step="0.01" name="risk_per_trade_usd" value="{{ '%.2f' % cfg.risk_per_trade_usd }}">
+        </label>
+      </div>
+
+      <div class="form-row">
+        <label>
+          ATR Lookback for prior bar ATR:
+          <input type="number" step="1" name="atr_lookback" value="{{ cfg.atr_lookback }}">
+        </label>
+      </div>
+
+      <p class="text-muted" style="margin-top:8px; font-size:0.8rem;">
+        All trades are paper-only for now. Risk is a % of the current paper balance, and ATR uses Coinbase BTC-USD 15m ATR.
+      </p>
+
+      <div class="form-row" style="margin-top:12px;">
+        <button type="submit" name="submit" value="save">Save Config</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- RIGHT: stats / status -->
+  <section class="card">
+    <div class="card-header">
+      <h3>Stats / Status</h3>
+      <div class="pill {% if cfg.enabled %}pill-ok{% else %}pill-warn{% endif %}">
+        <span class="pill-dot"></span>
+        <span>{{ headline.current_status }} (paper)</span>
+      </div>
+    </div>
+
+    <table class="mini-table">
+      <tr>
+        <th>CURRENT STATUS</th>
+        <th>TOTAL TRADES</th>
+        <th>WINS</th>
+        <th>LOSSES</th>
+        <th>WIN/LOSS %</th>
+        <th>P&amp;L (PAPER)</th>
+      </tr>
+      <tr>
+        <td>{{ headline.current_status }}</td>
+        <td>{{ headline.total_trades }}</td>
+        <td>{{ headline.wins }}</td>
+        <td>{{ headline.losses }}</td>
+        <td>{{ '%.1f%%' % headline.win_rate }}</td>
+        <td>{{ '%.2f' % headline.pnl_usd }}</td>
+      </tr>
+    </table>
+
+    <p style="margin-top:8px;">
+      Paper balance (sim): <strong>{{ '%.2f' % headline.paper_balance }}</strong> USD
+      <span class="text-muted">(start {{ '%.2f' % cfg.starting_balance }})</span>
+    </p>
+
+    <p class="text-muted" style="margin-top:8px; font-size:0.8rem;">
+      Rolling 24HR stats are based on the paper trades shown below.
+    </p>
+
+    <ul class="text-muted" style="font-size:0.8rem; margin-top:4px;">
+      {% for row in win_summary %}
+        <li>{{ row.label }}: {{ row.wins }}W / {{ row.losses }}L ({{ '%.1f' % row.win_rate }}%)</li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+
+<!-- CURRENT SESSION ------------------------------------------------->
+<section class="card" style="margin-top:16px;">
+  <div class="card-header">
+    <h3>Current Session</h3>
+    <span class="text-muted">Current BTC 15 min UP/DOWN market snapshot.</span>
+  </div>
+
+  {% if current_session.market_id %}
+    <table>
+      <tr>
+        <th>MARKET / SLUG</th>
+        <th>PRICE TO BEAT</th>
+        <th>CURRENT BTC PRICE</th>
+        <th>DISTANCE VS PRICE TO BEAT</th>
+        <th>SESSION COUNTDOWN</th>
+      </tr>
+      <tr>
+        <td>{{ current_session.slug or current_session.market_id }}</td>
+        <td>
+          {% if current_session.price_to_beat is not none %}
+            {{ '%.2f' % current_session.price_to_beat }}
+          {% else %}
+            &mdash;
+          {% endif %}
+        </td>
+        <td>
+          {% if current_session.btc_price is not none %}
+            {{ '%.2f' % current_session.btc_price }}
+          {% else %}
+            &mdash;
+          {% endif %}
+        </td>
+        <td>
+          {% if current_session.distance_atr is not none %}
+            {{ '%.2f' % current_session.distance_atr }} ATR /
+            {{ '%.2f' % current_session.distance_usd }} USD
+          {% else %}
+            &mdash;
+          {% endif %}
+        </td>
+        <td>{{ current_session.countdown }}</td>
+      </tr>
+    </table>
+  {% else %}
+    <p class="text-muted">No current session information yet. Waiting for bot state.</p>
+  {% endif %}
+</section>
+
+<!-- POSITION -------------------------------------------------------->
+<section class="card">
+  <div class="card-header">
+    <h3>Position (current session only)</h3>
+    <span class="text-muted">
+      When the bot is in a position, show the current session only.
+    </span>
+  </div>
+
+  {% if current_position %}
+    <table>
+      <tr>
+        <th>ATR @ ENTRY</th>
+        <th>CONTRACTS (QTY)</th>
+        <th>AVG ENTRY (&cent;)</th>
+        <th>VALUE (USD)</th>
+        <th>RETURN (PAPER)</th>
+      </tr>
+      <tr>
+        <td>{{ '%.2f' % current_position.atr_at_entry }}</td>
+        <td>{{ '%.6f' % current_position.contracts }}</td>
+        <td>{{ '%.2f' % current_position.avg_entry }}</td>
+        <td>{{ '%.2f' % current_position.value_usd }}</td>
+        <td>{{ current_position.result_label }}</td>
+      </tr>
+    </table>
+  {% else %}
+    <p class="text-muted">
+      No current position. Waiting for ATR trigger.
+    </p>
+  {% endif %}
+</section>
+
+<!-- HISTORICAL TRADES ----------------------------------------------->
+<section class="card">
+  <div class="card-header">
+    <h3>Historical data (keep trade history for ~24 hours)</h3>
+    <span class="text-muted">{{ trades|length }} paper trades</span>
+  </div>
+
+  {% if trades %}
+    <table>
+      <tr>
+        <th>#</th>
+        <th>TIME (UTC)</th>
+        <th>MARKET ID</th>
+        <th>SLUG</th>
+        <th>SIDE</th>
+        <th>ATR BAND</th>
+        <th>MOVE (ATR)</th>
+        <th>ENTRY PRICE</th>
+        <th>CONTRACTS</th>
+        <th>RESULT</th>
+        <th>P&amp;L (PAPER)</th>
+      </tr>
+      {% for t in trades %}
+        <tr>
+          <td>{{ loop.index }}</td>
+          <td>{{ t.ts_iso }}</td>
+          <td>{{ t.market_id }}</td>
+          <td>{{ t.slug }}</td>
+          <td>{{ t.side }}</td>
+          <td>{{ '%.2f' % t.atr_band }}</td>
+          <td>{{ '%.2f' % t.atr_move }}</td>
+          <td>{{ '%.2f' % t.entry_price }}</td>
+          <td>{{ '%.6f' % t.size_contracts }}</td>
+          <td>
+            {% if t.won is true %}
+              WIN
+            {% elif t.won is false %}
+              LOSS
+            {% else %}
+              pending
+            {% endif %}
+          </td>
+          <td>{{ '%.2f' % t.pnl_usd }}</td>
+        </tr>
+      {% endfor %}
+    </table>
+  {% else %}
+    <p class="text-muted">No paper trades yet.</p>
+  {% endif %}
+</section>
+{% endblock %}
