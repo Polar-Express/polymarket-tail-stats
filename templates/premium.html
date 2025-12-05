@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1>Premium edge stats</h1>
+<p class="text-muted">
+  Live log of 15m BTC markets where a side hit a high premium (80/85/90c, etc).
+  This page will let us see exactly what <code>premium_collector.py</code> is capturing.
+</p>
+
+<div class="grid">
+  <!-- LEFT: aggregated stats -->
+  <section class="card">
+    <div class="card-header">
+      <h3>Threshold summary</h3>
+      <span class="pill">
+        <span class="pill-dot"></span>
+        {{ total_hits }} hits across {{ unique_markets }} markets
+      </span>
+    </div>
+
+    {% if thresh_rows %}
+      <table>
+        <thead>
+          <tr>
+            <th>Thresh</th>
+            <th>Total hits</th>
+            <th>Up hits</th>
+            <th>Down hits</th>
+            <th>% Up</th>
+            <th>% Down</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for row in thresh_rows %}
+          <tr>
+            <td>{{ "%.2f"|format(row.thresh) }}</td>
+            <td>{{ row.total }}</td>
+            <td>{{ row.up }}</td>
+            <td>{{ row.down }}</td>
+            <td>{{ "%.1f"|format(row.up_pct) }}%</td>
+            <td>{{ "%.1f"|format(row.down_pct) }}%</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="text-muted">
+        No premium hits recorded yet. Make sure <code>premium_collector.py</code> is running.
+      </p>
+    {% endif %}
+  </section>
+
+  <!-- RIGHT: recent hits -->
+  <section class="card">
+    <div class="card-header">
+      <h3>Recent premium hits</h3>
+      <span class="badge badge-soft">Newest first (max 60)</span>
+    </div>
+
+    {% if recent_hits %}
+      <table>
+        <thead>
+          <tr>
+            <th>Time (UTC)</th>
+            <th>Slug</th>
+            <th>Side</th>
+            <th>Thresh</th>
+            <th>Hit price</th>
+            <th>Market ID</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for h in recent_hits %}
+          <tr>
+            <td>{{ h.ts_short }}</td>
+            <td>{{ h.slug }}</td>
+            <td>
+              {% if h.outcome == "Up" %}
+                <span class="badge badge-green">Up</span>
+              {% elif h.outcome == "Down" %}
+                <span class="badge badge-red">Down</span>
+              {% else %}
+                <span class="badge">{{ h.outcome }}</span>
+              {% endif %}
+            </td>
+            <td>{{ "%.2f"|format(h.thresh) }}</td>
+            <td>{{ "%.3f"|format(h.hit_price) }}</td>
+            <td>{{ h.market_id }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="text-muted">No hits yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

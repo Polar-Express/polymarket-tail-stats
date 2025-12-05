@@ -356,6 +356,7 @@
       </div>
       <nav class="nav-links">
         <a href="{{ url_for('index') }}" class="{% if request.path == '/' %}active{% endif %}">Tail dashboard</a>
+        <a href="{{ url_for('premium_dashboard') }}" class="{% if request.path.startswith('/premium') %}active{% endif %}">Premium</a>
         <a href="{{ url_for('wallets_view') }}" class="{% if request.path.startswith('/wallets') and request.path != '/wallets/live' %}active{% endif %}">Wallets</a>
         <a href="{{ url_for('wallets_live') }}" class="{% if request.path == '/wallets/live' %}active{% endif %}">Wallets live</a>
         <a href="{{ url_for('bot_dashboard') }}" class="{% if request.path.startswith('/bot') %}active{% endif %}">Bot</a>

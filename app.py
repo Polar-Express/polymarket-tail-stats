@@ -28,6 +28,7 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 
 TAIL_HITS_FILE = DATA_DIR / "tail_hits.jsonl"
+PREMIUM_HITS_FILE = DATA_DIR / "premium_hits.jsonl"
 
 BOT_CONFIG_FILE = DATA_DIR / "bot_config.json"
 BOT_STATE_FILE = DATA_DIR / "bot_state.json"
@@ -570,6 +571,113 @@ def bot_dashboard():
         total_pnl=total_pnl,
         paper_balance=paper_balance,
         net_pnl_from_balance=net_pnl_from_balance,
+    )
+
+
+@app.route("/premium")
+def premium_dashboard():
+    """Show stats from premium_hits.jsonl (80/85/90c etc)."""
+    hits = []
+    if PREMIUM_HITS_FILE.exists():
+        try:
+            with PREMIUM_HITS_FILE.open() as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        d = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if d.get("event") != "premium_hit":
+                        continue
+                    hits.append(d)
+        except Exception as e:
+            print(f"[web] error reading premium_hits.jsonl: {e}", flush=True)
+
+    from datetime import datetime, timezone
+    from collections import defaultdict
+    from types import SimpleNamespace
+
+    def _ts(d):
+        ts = d.get("ts_iso")
+        try:
+            return datetime.fromisoformat(ts)
+        except Exception:
+            return datetime.min.replace(tzinfo=timezone.utc)
+
+    hits.sort(key=_ts, reverse=True)
+
+    agg = defaultdict(lambda: {"total": 0, "up": 0, "down": 0})
+    market_ids = set()
+
+    for h in hits:
+        try:
+            t = float(h.get("thresh", 0.0))
+        except Exception:
+            t = 0.0
+        out = h.get("outcome")
+        market_ids.add(h.get("market_id"))
+        agg[t]["total"] += 1
+        if out == "Up":
+            agg[t]["up"] += 1
+        elif out == "Down":
+            agg[t]["down"] += 1
+
+    thresh_rows = []
+    for t in sorted(agg.keys()):
+        row = agg[t]
+        tot = row["total"]
+        up = row["up"]
+        dn = row["down"]
+        up_pct = (up / tot * 100.0) if tot else 0.0
+        dn_pct = (dn / tot * 100.0) if tot else 0.0
+        thresh_rows.append(
+            SimpleNamespace(
+                thresh=t,
+                total=tot,
+                up=up,
+                down=dn,
+                up_pct=up_pct,
+                dn_pct=dn_pct,
+            )
+        )
+
+    recent_hits = []
+    for d in hits[:60]:
+        ts = d.get("ts_iso")
+        from datetime import datetime
+        try:
+            dt = datetime.fromisoformat(ts)
+            ts_short = dt.strftime("%m-%d %H:%M")
+        except Exception:
+            ts_short = ts or ""
+        try:
+            th = float(d.get("thresh", 0.0))
+        except Exception:
+            th = 0.0
+        try:
+            hp = float(d.get("hit_price", 0.0))
+        except Exception:
+            hp = 0.0
+
+        recent_hits.append(
+            SimpleNamespace(
+                ts_short=ts_short,
+                slug=d.get("slug"),
+                outcome=d.get("outcome"),
+                thresh=th,
+                hit_price=hp,
+                market_id=d.get("market_id"),
+            )
+        )
+
+    return render_template(
+        "premium.html",
+        thresh_rows=thresh_rows,
+        total_hits=len(hits),
+        unique_markets=len(market_ids),
+        recent_hits=recent_hits,
     )
 
 
